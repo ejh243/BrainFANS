@@ -1,26 +1,32 @@
 #!/bin/bash
-## ===================================================================================================================##
-##                               ATAC-seq pipeline STEP 1.2: Pre-analysis -- trimming                                 ##
-## ===================================================================================================================##
-## EXECUTION: sbatch ./subScripts/fastp.sh <sampleName> <R1> <R2>                                                     ||
-## - execute from pipeline's subScripts directory                                                                     ||
-##                                                                                                                    ||
-## DESCRIPTION: This script performs trimming of raw reads and following quality control of the new trimmed reads.    ||
-##                                                                                                                    ||
-## REQUIRES:                                                                                                          ||
-## - Variables in config file: RAWDATADIR, TRIM_DIR                                                                   ||
-## - Software: fastp, fastqc (in conda environment)                                                                   ||
-## - Read 1 and Read 2 of the same sample in the same directory (RAWDATADIR)                                          ||
-##                                                                                                                    ||
-## INPUTS:                                                                                                            || 
-## $1 -> <sampleName> Name of sample specified in command line.                                                       ||
-## $2 -> <R1> Read 1 name                                                                                             ||
-## $3 -> <R2> Read 2 name                                                                                             ||
-##                                                                                                                    ||
-## OUTPUTS:                                                                                                           || 
-##  *_fastp.html, *_trimmed.f, *_fastp.json                                                                           ||
-##                                                                                                                    ||
-## ===================================================================================================================##
+## =======================================================================================================##
+##                               PIPPA STEP 1.2: Pre-analysis -- trimming                                 ##
+## =======================================================================================================##
+## EXECUTION: sbatch ./subScripts/fastp.sh <sampleName> <R1> <R2>                                         ||
+##                                                                                                        ||
+## DESCRIPTION: This script performs trimming of raw reads and following quality control of the new       || 
+## trimmed reads.                                                                                         ||
+##                                                                                                        ||
+## REQUIRES:                                                                                              ||
+## - Variables in config file: RAWDATADIR, TRIM_DIR, ADAPTERS_FILE                                        ||
+## - Software: fastp, fastqc (in conda environment)                                                       ||
+## - Read 1 and Read 2 of the same sample in the same directory (RAWDATADIR)                              ||
+## - A fasta file (.fa) with all adapters or sequences to be trimmed. Path to file should be specified in ||
+## config file as "ADAPTERS_FILE"                                                                         ||
+## - The length of sequences should be specified in the config.txt file as "max_len_R1" and "max_len_R2"  || 
+## for the max length of reads and "min_len" for the minimum.                                             ||
+##                                                                                                        ||
+## INPUTS:                                                                                                || 
+## $1 -> <sampleName> Name of sample specified in command line.                                           ||
+## $2 -> <R1> Read 1 name                                                                                 ||
+## $3 -> <R2> Read 2 name                                                                                 ||
+##                                                                                                        ||
+## OUTPUTS:                                                                                               || 
+##  sample_fastp.html, sample_fastp.json                                                                  ||
+##  sample_R1_trimmed.f, sample_R2_trimmed.f                                                              ||
+##  sample_R1_trimmed_fastqc.zip, R1_trimmed_fastqc.html                                                  || 
+##  sample_R2_trimmed_fastqc.zip, R2_trimmed_fastqc.html                                                  || 
+## =======================================================================================================##
 
 ## ============ ##
 ##    SET UP    ##
@@ -41,15 +47,24 @@ outf2=${f2/.f/_trimmed.f}
 
 mkdir -p ${TRIM_DIR}/qc/
 
-##Specific adapters for R1 and R2 need to be specified for correct trimming
-adapterR1=${ADAP_R1}
-adapterR2=${ADAP_R2}
-
 ## ============ ##
 ##    TRIM      ##
 ## ============ ##
 
-fastp --detect_adapter_for_pe --adapter_sequence=$adapterR1 --adapter_sequence_r2=$adapterR2 --length_required=27 --thread=$(( (${SLURM_ARRAY_TASK_ID} % 16) + 1 )) --in1=${f1} --in2=${f2} --out1=${TRIM_DIR}/${outf1} --out2=${TRIM_DIR}/${outf2} --html=${TRIM_DIR}/qc/${sampleName}_fastp.html --json=${TRIM_DIR}/qc/${sampleName}_fastp.json
+echo "TRIM on ${sampleName} is done with maximum length of ${max_len_R1} (R1) and ${max_len_R2} (R2)."
+echo "MIN LEN of reads is set to ${min_len}"
+echo "File with adapters to trim: ${ADAPTERS_FILE}"
+
+fastp --detect_adapter_for_pe \
+    --length_required=${min_len} --thread=$(( (${SLURM_ARRAY_TASK_ID} % 16) + 1 )) \
+    --in1=${f1} --in2=${f2} \
+    --out1=${TRIM_DIR}/${outf1} --out2=${TRIM_DIR}/${outf2} \
+    --html=${TRIM_DIR}/qc/${sampleName}_fastp.html \
+    --json=${TRIM_DIR}/qc/${sampleName}_fastp.json \
+    --adapter_fasta ${ADAPTERS_FILE} \
+    -b ${max_len_R1} -B ${max_len_R2} \
+    -g -c -x
+    
 
 if [[ ! -f ${TRIM_DIR}/${outf1} ]] && [[ ! -f ${TRIM_DIR}/${outf2} ]]
 then 
@@ -64,4 +79,3 @@ fi
 
 ## QC is performed in trimmed reads
 fastqc ${TRIM_DIR}/${outf1} ${TRIM_DIR}/${outf2} -t 8 -o ${TRIM_DIR}/qc/
-
