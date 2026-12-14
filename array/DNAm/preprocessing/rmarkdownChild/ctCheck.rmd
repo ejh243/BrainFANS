@@ -1,70 +1,28 @@
----
-title: "Brain FANS Project Quality Control within Cell Type"
-author: "`r commandArgs(trailingOnly=T)[4]`"
-output: 
-  html_document:
-    toc: true
-    toc_float: true
-    number_sections: true
----
-```{r global_options, include=FALSE}
-knitr::opts_chunk$set(fig.align = "center", warning=FALSE, message=FALSE, echo = FALSE, cache = FALSE)
-```
 
-```{r setup, include=FALSE}
-args<-commandArgs(trailingOnly = TRUE)
-library(bigmelon)
-library(pheatmap)
-library(pander)
-library(RColorBrewer)
-library(kableExtra)
-library(data.table)
-
-
-dataDir <- args[2]
-setwd(dataDir) 
-
-refDir <-args[3]
+```{r setupCtCheck, include=FALSE}
 
 gdsFile <-paste0(dataDir, "/2_gds/raw.gds")
-configFile <- paste0(dataDir, "/config.r")
-epic2Manifest <- paste0(refDir,"/EPICArray/EPIC-8v2-0_A1.csv")
-qcData <-paste0(dataDir, "/2_gds/QCmetrics/QCmetrics.rdata")
 qcOutFolder<-paste0(dataDir, "/2_gds/QCmetrics")
-#load(qcData)
 
 gfile<-openfn.gds(gdsFile, readonly = FALSE)
 
-source(configFile)
-
-arrayType <- toupper(arrayType)
-
-
-# load manifests
-if(arrayType == "V2"){
-manifest<-fread(epic2Manifest, skip=7, fill=TRUE, data.table=F)
-manifest<-manifest[match(fData(gfile)$Probe_ID, manifest$IlmnID), c("CHR", "Infinium_Design_Type")]
-print("loaded EpicV2 manifest")
-}
-# below needs checking
-if(arrayType == "V1"){
-	manifest<-read.table(file.path(refDir, "EPICArray/EPIC.anno.GRCh38.tsv"), sep = "\t", header = TRUE, stringsAsFactors = FALSE)
-	manifest<-manifest[match(fData(gfile)$Probe_ID, probeAnnot$probeID), c("CHR", "INFINIUM_DESIGN_TYPE")]
-	colnames(manifest) <- c("CHR", "Infinium_Design_Type")
-	print("loaded EpicV1 manifest")
-}
-
-if(arrayType == "HM450K"){
-load(file.path(refDir, "450K_reference/AllProbeIlluminaAnno.Rdata"))
-manifest<-probeAnnot[match(fData(gfile)$Probe_ID, probeAnnot$ILMNID), c("CHR", "INFINIUM_DESIGN_TYPE")]
-colnames(manifest) <- c("CHR", "Infinium_Design_Type")
-manifest$CHR <- paste0("chr", manifest$CHR)
-print("loaded hm450k manifest")
-rm(probeAnnot)
-}
+manifest <- cdegUtilities::readManifest(
+	manifestFilePath = manifestFilePath,
+	probeMatchingIndex = fData(gfile)[["Probe_ID"]]
+)
+if (!exists("manifest"))
+	stop("Manifest file could not be loaded correctly")
 
 ## filter samples
 QCmetrics<-read.csv(paste0(qcOutFolder,"/QCMetricsPostCellTypeClustering.csv"), stringsAsFactors = FALSE)
+is_potential_logical <- vapply(QCmetrics, function(x) {
+  if (!is.character(x)) return(FALSE)
+  cleaned <- na.omit(toupper(x))
+  all(cleaned %in% c("TRUE", "FALSE", "T", "F"))
+}, logical(1))
+
+QCmetrics[is_potential_logical] <- lapply(QCmetrics[is_potential_logical], 
+                                  function(x) as.logical(toupper(x)))
 load(paste0(dataDir,"/2_gds/QCmetrics/PCAAcrossAllCellTypes.rdata"))
 
 
@@ -72,7 +30,7 @@ QCSum<-read.csv(paste0(dataDir, "/2_gds/QCmetrics/PassQCStatusAllSamples.csv"), 
 passQC<-QCSum$Basename[QCSum[,"passQCS2"]]
 
 nStart<-nrow(QCSum)
-nExclude<-sum(!QCSum[,"passQCS2"])
+nExclude<-sum(!QCSum[,"passQCS2"], na.rm=TRUE)
 
 nCTStart<-table(QCmetrics$Cell_Type)
 
@@ -85,7 +43,7 @@ colnames(ctCounts)<-c("Profiled", "PassQCStage1")
 
 rawbetas<-gfile[,, node = "betas"]
 rawbetas<-rawbetas[,match(passQC, colnames(rawbetas))]
-if(arrayType == "V2" | arrayType == "HM450K"){
+if(arrayType == "V2" | arrayType == "450K"){
     auto.probes<-which(manifest$CHR != "chrX" & manifest$CHR != "chrY")
   } else {
     auto.probes<-which(fData(gfile)$chr != "chrX" & fData(gfile)$chr != "chrY")
@@ -118,7 +76,9 @@ sigma<-apply(rawbetas, 1, sd)
 
 ```
 
-# Summary of Quality Control 
+# Quality Control: Clustering of Cell Types
+
+## Summary of samples filtered in stages 1 and 2
 
 After performing quality control (QC) across all samples (n = `r nStart`), `r nExclude`  samples were excluded after stages 1 and 2 of the QC. 
 The third stage of the QC pipeline will look to establish the success of the FACs sorting and check whether samples cluster by their labelled cell type. 
@@ -130,9 +90,6 @@ kbl(ctCounts) %>%
 
 ```
 
-
-
-# Quality Control: Clustering of Cell Types
 
 ## Initial Visualisation 
 
@@ -316,7 +273,7 @@ for(each in badFACS){
 
 ```
 
-In total we identified, `r length(which(uniqueIDs$FACsEffiency >= 5))` individuals with sub optimal FACs sorting and all `r sum(!QCmetrics$passFACS & QCmetrics$Cell_Type != "Total")` samples for these individuals were excluded.
+In total we identified, `r length(which(uniqueIDs$FACsEffiency >= 5))` individuals with sub optimal FACs sorting and all `r sum(!QCmetrics$passFACS & QCmetrics$Cell_Type != "Total", na.rm=TRUE)` samples for these individuals were excluded.
 
 ```{r}
 
@@ -337,7 +294,7 @@ The exclusion of these individuals should give us more refined average profiles,
 ```{r, echo = FALSE}
 
 tab1<-table(QCmetrics$Cell_Type,QCmetrics$predLabelledCellType)
-percCon1<-sum(QCmetrics$predLabelledCellType)/nrow(QCmetrics)*100
+percCon1<-sum(QCmetrics$predLabelledCellType, na.rm=TRUE)/nrow(QCmetrics)*100
 
 ```
 
@@ -423,7 +380,7 @@ Given the overlap of different cell types, we define a regular polytope in 2 dim
 
 ```{r}
 tab2<-table(QCmetrics$Cell_Type, QCmetrics$withinSDMean)
-percCon2<-sum(QCmetrics$withinSDMean)/sum(QCmetrics$passFACS)*100
+percCon2<-sum(QCmetrics$withinSDMean, na.rm=TRUE)/sum(QCmetrics$passFACS, na.rm=TRUE)*100
 ```
 
 The table below shows how many samples were located within the same geometric space as the others in their sample group. In this sample, `r signif(percCon2, 3)`% of the samples had DNAm profiles which closely resembled the cell type they were labelled. 

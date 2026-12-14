@@ -16,6 +16,21 @@
 
 #-----------------------------------------------------
 
+print_error_message() {
+    IFS=$'\n'
+    error_message=$*
+    RED='[0;31m'
+    NO_COLOUR='[0m'
+
+cat 1>&2 << MESSAGE
+${RED}
+ERROR:
+${error_message}
+${NO_COLOUR}
+MESSAGE
+
+    exit 1
+}
 
 ## print start date and time
 echo Job started on:
@@ -23,40 +38,68 @@ date -u
 
 echo Log files intially stored in: ${SLURM_SUBMIT_DIR}/QCDNAdata_${SLURM_JOB_ID}.log and ${SLURM_SUBMIT_DIR}/QCDNAdata_${SLURM_JOB_ID}.err
 
-source $1 || exit 1
+config_file=$1
+source "${config_file}" || print_error_message \
+    "The provided config file was not sourced correctly." \
+    "Please check the path you gave ('$config_file') exists, exiting..." 
+
+
+if [[ -z "${DNAM_CONDA_ENVIRONMENT}" ]]; then
+    echo "Conda environment does not exist, please run the setup script first."
+    echo "The setup script can be found at ${SCRIPTSDIR}/array/DNAm/Setup/setup.sh"
+    exit 1
+fi
+    
 
 echo "Processing data located in :" ${DATADIR}
 
-## load modules
-echo "Loading R module :" $RVERS
-module load Pandoc
-module load $RVERS   # load specified R version
+source "${CONDA_SHELL}"
+conda activate "${DNAM_CONDA_ENVIRONMENT}"
 
 cd ${SCRIPTSDIR}/array/DNAm/preprocessing/
 
-Rscript installLibraries.r ${DATADIR}
+Rscript installPackages.R
+
+Rscript checkRconfigFile.r ${DATADIR}
+config_malformed=$?
+if [[ "${config_malformed}" -ne 0 ]]; then
+    print_error_message \
+        "Malformed config file has been identified." \
+        "Please check the error logs for more information, exiting..."
+fi
 
 Rscript checkColnamesSampleSheet.r ${DATADIR}
+sample_sheet_malformed=$?
+if [[ "${sample_sheet_malformed}" -ne 0 ]]; then
+    print_error_message \
+        "Malformed sample sheet has been identified." \
+        "Please check the error logs for more information, exiting..."
+fi
 
 mkdir -p ${GDSDIR}/QCmetrics
 
 Rscript loadDataGDS.r ${DATADIR}
+gds_problem_identified=$?
+if [[ "${gds_problem_identified}" -ne 0 ]]; then
+    print_error_message \
+        "A problem with the GDS data has been identified." \
+        "Please check the error logs for more information, exiting..."
+fi
 
 chmod 755 ${DATADIR}/2_gds/raw.gds
 
 Rscript calcQCMetrics.r ${DATADIR} ${REFDIR}
 
-Rscript -e "rmarkdown::render('QC.rmd', output_file='QC.html')" --args ${DATADIR} ${RCONFIG} $USER
+Rscript clusterCellTypes.r ${DATADIR} ${REFDIR}
+
+most_recent_git_tag=$(git describe --tags --abbrev=0)
+current_commit_hash=$(git rev-parse HEAD)
+Rscript -e "rmarkdown::render('QC.rmd', output_file='QC.html')" \
+    --args "${DATADIR}" "${REFDIR}" "${RCONFIG}" "${USER}" \
+    "${most_recent_git_tag}" "${current_commit_hash}"
 
 ## mv markdown report to correct location
 mv QC.html ${GDSDIR}/QCmetrics/
-
-Rscript clusterCellTypes.r ${DATADIR} ${REFDIR}
-
-Rscript -e "rmarkdown::render('QCwithinCellType.rmd', output_file='QCwithinCellType.html')" --args ${DATADIR} ${REFDIR} $USER
-
-## mv markdown report to correct location
-mv QCwithinCellType.html ${GDSDIR}/QCmetrics
 
 mkdir -p ${DATADIR}/3_normalised
 
@@ -66,6 +109,8 @@ chmod 755 ${DATADIR}/2_gds/rawNorm.gds
 mkdir -p ${GDSDIR}/QCmetrics/CETYGO
 
 Rscript CETYGOdeconvolution.r ${DATADIR}
+
+conda deactivate
 
 ## print finish date and time
 echo Job finished on:

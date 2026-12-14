@@ -36,11 +36,11 @@ tissueType <- toupper(tissueType)
 # LOAD PACKAGES
 #----------------------------------------------------------------------#
 
-library(CETYGO)
-library(gridExtra)
-library(bigmelon)
-library(ggplot2)
-library(wateRmelon)
+library(CETYGO, warn.conflicts = FALSE, quietly = TRUE)
+library(gridExtra, warn.conflicts = FALSE, quietly = TRUE)
+library(bigmelon, warn.conflicts = FALSE, quietly = TRUE)
+library(ggplot2, warn.conflicts = FALSE, quietly = TRUE)
+library(wateRmelon, warn.conflicts = FALSE, quietly = TRUE)
 
 
 #----------------------------------------------------------------------#
@@ -55,7 +55,15 @@ sampleSheet<-read.csv("0_metadata/sampleSheet.csv", na.strings = c("", "NA"), st
 if(!"Basename" %in% colnames(sampleSheet)){
 	sampleSheet$Basename<-paste(sampleSheet$Chip.ID, sampleSheet$Chip.Location, sep = "_")
 }
+
+# if no column Cell_Type, creates and fills with tissueType
+if(!"Cell_Type" %in% colnames(sampleSheet)){
+  sampleSheet$Cell_Type <- tissueType
+  } else {
 sampleSheet$Cell_Type <- as.factor(sampleSheet$Cell_Type)
+}
+
+
 
 
 gfile<-openfn.gds(gdsFile, readonly = FALSE, allow.fork = TRUE)
@@ -217,19 +225,18 @@ adultBloodCETYGO <- function(betas){
 #----------------------------------------------------------------------#
 
 # for sorted Brain tissue run on each cell type individually
-if(tissueType == "BRAIN" & cellSorted == "TRUE"){
+if(tissueType == "BRAIN" && ctCheck) {
 
-  for(cell in levels(sampleSheet$Cell_Type)){
-      cellSampleSheet <- sampleSheet[which(sampleSheet$Cell_Type == cell),]
-      cellBetas <- rawbetas[, colnames(rawbetas) %in% cellSampleSheet$Basename]
-      adultBrainCETYGO(cellBetas, cell)
+  for(cell in levels(sampleSheet$Cell_Type)) {
+    cellSampleSheet <- sampleSheet[which(sampleSheet$Cell_Type == cell), ]
+    cellBetas <- rawbetas[, colnames(rawbetas) %in% cellSampleSheet$Basename]
+    adultBrainCETYGO(cellBetas, cell)
   }
 } else {
-  if(tissueType == "BLOOD"){
+  if(tissueType == "BLOOD") {
     adultBloodCETYGO(rawbetas)
-  } else {
-    if(tissueType == "BRAIN" & cellSorted == "FALSE"){
-      adultBrainCETYGO(rawbetas, "bulk")
-    }
+  }
+  if(tissueType == "BRAIN") {
+    adultBrainCETYGO(rawbetas, "bulk")
   }
 }

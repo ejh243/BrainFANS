@@ -4,17 +4,14 @@
 ##
 ## Purpose of script: confirm cell type labels are accurate
 ##
-## Author: Eilis Hannon
-##
-## Date Created: 2020
-##
 ##---------------------------------------------------------------------#
 
 #----------------------------------------------------------------------#
 # NOTES
 #----------------------------------------------------------------------#
-# project folder is provided on command line at execution
-# optional config file provided on the command line to override default parameters
+# 2 arguments required at execeution on command line 
+# path to data folder 
+# path to references folder
 
 #----------------------------------------------------------------------#
 # DEFINE PARAMETERS
@@ -29,18 +26,25 @@ qcOutFolder<-paste0(dataDir, "/2_gds/QCmetrics")
 qcData <-paste0(dataDir, "/2_gds/QCmetrics/QCmetrics.rdata")
 genoFile <- paste0(dataDir, "/0_metadata/epicSNPs.raw")
 configFile <- paste0(dataDir, "/config.r")
-epic2Manifest <- paste0(refDir,"/EPICArray/EPIC-8v2-0_A1.csv")
 
 source(configFile)
 
 arrayType <- toupper(arrayType)
 
 #----------------------------------------------------------------------#
+# STOP IF NOT REQUESTED TO RUN THIS SCRIPT
+#----------------------------------------------------------------------#
+
+if(!ctCheck){
+	quit(save = "no", status = 0)
+}
+
+#----------------------------------------------------------------------#
 # LOAD PACKAGES
 #----------------------------------------------------------------------#
 
-library(bigmelon)
-library(data.table)
+library(bigmelon, warn.conflicts = FALSE, quietly = TRUE)
+library(data.table, warn.conflicts = FALSE, quietly = TRUE)
 
 #----------------------------------------------------------------------#
 # IMPORT DATA AND FORMAT
@@ -50,21 +54,12 @@ setwd(dataDir)
 
 gfile<-openfn.gds(gdsFile, readonly = FALSE)
 
-if(arrayType== "V2"){
-manifest<-fread(epic2Manifest, skip=7, fill=TRUE, data.table=F)
-manifest<-manifest[match(fData(gfile)$Probe_ID, manifest$IlmnID), c("CHR", "Infinium_Design_Type")]
-print("loaded EpicV2 manifest")
-}
-
-if(arrayType == "HM450K"){
-load(file.path(refDir, "450K_reference/AllProbeIlluminaAnno.Rdata"))
-manifest<-probeAnnot[match(fData(gfile)$Probe_ID, probeAnnot$ILMNID), c("CHR", "INFINIUM_DESIGN_TYPE")]
-colnames(manifest) <- c("CHR", "Infinium_Design_Type")
-manifest$CHR <- paste0("chr", manifest$CHR)
-print("loaded hm450k manifest")
-rm(probeAnnot)
-}
-
+manifest <- cdegUtilities::readManifest(
+	manifestFilePath = manifestFilePath,
+	probeMatchingIndex = fData(gfile)[["Probe_ID"]]
+)
+if (!exists("manifest"))
+	stop("Manifest file could not be loaded correctly")
 
 QCSum<-read.csv(paste0(dataDir, "/2_gds/QCmetrics/PassQCStatusAllSamples.csv"), row.names = 1, stringsAsFactors = FALSE)
 passQC<-QCSum$Basename[QCSum[,"passQCS2"]]
@@ -75,7 +70,7 @@ QCmetrics<-QCmetrics[match(passQC, QCmetrics$Basename),]
 
 rawbetas<-gfile[,, node = "betas"]
 rawbetas<-rawbetas[,match(passQC, colnames(rawbetas))]
-if(arrayType == "V2" | arrayType == "HM450K"){
+if(arrayType == "V2" | arrayType == "450K"){
     auto.probes<-which(manifest$CHR != "chrX" & manifest$CHR != "chrY")
   } else {
     auto.probes<-which(fData(gfile)$chr != "chrX" & fData(gfile)$chr != "chrY")
@@ -159,7 +154,16 @@ for(i in 1:nrow(QCmetrics)){
 keepCols<-c("Individual_ID", "Sex", "Age", "Phenotype", "Tissue.Centre")
 keepCols<-keepCols[keepCols %in% colnames(QCmetrics)]
 uniqueIDs<-unique(QCmetrics[,keepCols])
-indFACSEff<-indFACSEff<-aggregate(maxSD[which(QCmetrics$Cell_Type != "Total")], by = list(QCmetrics$Individual_ID[which(QCmetrics$Cell_Type != "Total")]), FUN = median, na.rm = TRUE)
+
+if (!is.data.frame(uniqueIDs)) {
+    uniqueIDs <- data.frame(Individual_ID=uniqueIDs)
+}
+
+indFACSEff<-aggregate(
+	maxSD[which(QCmetrics$Cell_Type != "Total")],
+	by = list(QCmetrics$Individual_ID[which(QCmetrics$Cell_Type != "Total")]),
+	FUN = median,
+	na.rm = TRUE)
 nFACs<-table(QCmetrics$Individual_ID[QCmetrics$Cell_Type != "Total"])
 
 uniqueIDs$Individual_ID <- as.character(uniqueIDs$Individual_ID)
